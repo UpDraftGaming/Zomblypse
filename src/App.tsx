@@ -94,6 +94,7 @@ export default function App() {
 
   return (
     <>
+     <MobileWarning />
       <GameCanvas
         gameState={gameState}
         setGameState={setGameState}
