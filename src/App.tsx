@@ -1,13 +1,21 @@
 import React, { useState } from 'react';
 import { GameCanvas, PlayerStats } from './GameCanvas';
+import { MobileWarning } from './MobileWarning';
 import { PauseMenu } from './PauseMenu';
 import { sound } from './sound';
+import { THROWABLES, THROWABLE_ORDER, ThrowableId } from './throwables';
 import { WEAPONS, WEAPON_ORDER, WeaponId } from './weapons';
-import { MobileWarning } from './MobileWarning';
 
 export default function App() {
   const [gameState, setGameState] = useState<'START' | 'PLAYING' | 'PAUSED' | 'LEVELUP' | 'GAMEOVER'>('START');
   const [activeWeapon, setActiveWeapon] = useState<WeaponId>('PISTOL');
+  const [activeThrowable, setActiveThrowable] = useState<ThrowableId>('FLARE');
+  const [throwableCounts, setThrowableCounts] = useState<Record<ThrowableId, number>>({
+    FLARE: 3,
+    GRENADE: 2,
+    MOLOTOV: 2,
+  });
+  const [bossHp, setBossHp] = useState<{ hp: number; maxHp: number } | null>(null);
   const [reloading, setReloading] = useState(false);
   const [damageFlash, setDamageFlash] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
@@ -33,6 +41,9 @@ export default function App() {
   const startGame = () => {
     sound.startHorrorAmbience();
     setActiveWeapon('PISTOL');
+    setActiveThrowable('FLARE');
+    setThrowableCounts({ FLARE: 3, GRENADE: 2, MOLOTOV: 2 });
+    setBossHp(null);
     setReloading(false);
     setStats({
       hp: 100,
@@ -54,7 +65,6 @@ export default function App() {
     setGameState('PLAYING');
     setResetSignal((prev) => prev + 1);
   };
-
   const pauseGame = () => {
     document.exitPointerLock();
     setGameState('PAUSED');
@@ -85,6 +95,14 @@ export default function App() {
             : prev.ammoByWeapon,
       };
     });
+
+    // Resupply +1 of each throwable on every level up
+    setThrowableCounts((prev) => ({
+      FLARE: prev.FLARE + 1,
+      GRENADE: prev.GRENADE + 1,
+      MOLOTOV: prev.MOLOTOV + 1,
+    }));
+
     setGameState('PLAYING');
     document.querySelector('canvas')?.requestPointerLock();
   };
@@ -95,7 +113,7 @@ export default function App() {
 
   return (
     <>
-     <MobileWarning />
+      <MobileWarning />
       <GameCanvas
         gameState={gameState}
         setGameState={setGameState}
@@ -103,6 +121,11 @@ export default function App() {
         setStats={setStats}
         activeWeapon={activeWeapon}
         setActiveWeapon={setActiveWeapon}
+        activeThrowable={activeThrowable}
+        setActiveThrowable={setActiveThrowable}
+        throwableCounts={throwableCounts}
+        setThrowableCounts={setThrowableCounts}
+        setBossHp={setBossHp}
         reloading={reloading}
         setReloading={setReloading}
         setDamageFlash={setDamageFlash}
@@ -110,7 +133,6 @@ export default function App() {
       />
 
       {damageFlash > 0 && <div key={damageFlash} className="damage-flash" />}
-
       {gameState === 'PLAYING' && (
         <>
           <div className="crosshair" />
@@ -122,6 +144,17 @@ export default function App() {
                   <div className="xp-fill" style={{ width: `${(stats.xp / stats.xpToNext) * 100}%` }} />
                 </div>
               </div>
+
+              {bossHp && (
+                <div className="stat-box" style={{ borderColor: '#ff2222', minWidth: '280px', textAlign: 'center' }}>
+                  <div style={{ color: '#ff3333', fontWeight: 'bold', letterSpacing: '1px' }}>
+                    MUTATED ABOMINATION
+                  </div>
+                  <div className="hp-bar" style={{ width: '100%' }}>
+                    <div className="hp-fill" style={{ width: `${Math.max(0, (bossHp.hp / bossHp.maxHp) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
                 <div className="stat-box">KILLS: {stats.kills}</div>
@@ -150,7 +183,7 @@ export default function App() {
               </div>
 
               <div className="stat-box" style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: '1.4rem', color: activeWeapon !== 'KNIFE' && currentAmmo <= 2 ? '#ff4444' : '#fff' }}>
+                <div style={{ fontSize: '1.35rem', color: activeWeapon !== 'KNIFE' && currentAmmo <= 2 ? '#ff4444' : '#fff' }}>
                   {reloading
                     ? 'RELOADING...'
                     : activeWeapon === 'KNIFE'
@@ -158,7 +191,7 @@ export default function App() {
                     : `${currentWeaponDef.name}: ${currentAmmo} / ${currentMaxAmmo}`}
                 </div>
 
-                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px' }}>
+                <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', marginTop: '8px' }}>
                   {WEAPON_ORDER.map((wId) => {
                     const w = WEAPONS[wId];
                     const unlocked = stats.level >= w.unlockLevel;
@@ -168,7 +201,7 @@ export default function App() {
                         key={w.id}
                         style={{
                           padding: '3px 8px',
-                          fontSize: '0.78rem',
+                          fontSize: '0.75rem',
                           border: `1px solid ${isSelected ? '#00aaff' : '#333'}`,
                           background: isSelected ? '#0c2738' : '#111',
                           color: unlocked ? '#eee' : '#555',
@@ -179,12 +212,36 @@ export default function App() {
                     );
                   })}
                 </div>
+
+                <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', marginTop: '6px' }}>
+                  {THROWABLE_ORDER.map((tId) => {
+                    const t = THROWABLES[tId];
+                    const unlocked = stats.level >= t.unlockLevel;
+                    const isSelected = activeThrowable === tId;
+                    return (
+                      <span
+                        key={t.id}
+                        style={{
+                          padding: '3px 8px',
+                          fontSize: '0.75rem',
+                          border: `1px solid ${isSelected ? '#ff6600' : '#333'}`,
+                          background: isSelected ? '#331400' : '#111',
+                          color: unlocked ? '#ffcc99' : '#555',
+                        }}
+                      >
+                        [{t.key}] {t.id} ({throwableCounts[tId]}) {unlocked ? '' : `Lv${t.unlockLevel}`}
+                      </span>
+                    );
+                  })}
+                  <span style={{ fontSize: '0.75rem', color: '#888', alignSelf: 'center', marginLeft: '4px' }}>
+                    [G] Throw
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         </>
       )}
-
       {gameState === 'PAUSED' && (
         <PauseMenu
           level={stats.level}
@@ -200,8 +257,8 @@ export default function App() {
       {gameState === 'START' && (
         <div className="overlay-screen">
           <h1>ZOMBLYPSE</h1>
-          <p style={{ maxWidth: '500px', lineHeight: '1.6', color: '#aaa' }}>
-            Survive the dark forest. Unlock the 12-Gauge Shotgun at Level 2 and .44 Magnum at Level 3. Press [P] or [ESC] anytime if it gets too intense.
+          <p style={{ maxWidth: '520px', lineHeight: '1.6', color: '#aaa' }}>
+            Survive the pitch-black forest. Unlock the Shotgun (Lv2), Frag Grenades &amp; .44 Magnum (Lv3), and Molotovs (Lv4). Beware the Abomination every 5 levels.
           </p>
           <button onClick={startGame}>ENTER THE DARKNESS</button>
         </div>
@@ -211,23 +268,29 @@ export default function App() {
         <div className="overlay-screen">
           <h2 style={{ color: '#00aaff', fontSize: '2.5rem' }}>LEVEL {stats.level} REACHED</h2>
           {stats.level === 2 && (
-            <p style={{ color: '#ffaa00', marginTop: '6px' }}>NEW WEAPON UNLOCKED: [2] 12-GAUGE PUMP SHOTGUN!</p>
+            <p style={{ color: '#ffaa00', marginTop: '6px' }}>UNLOCKED: [2] 12-GAUGE PUMP SHOTGUN!</p>
           )}
           {stats.level === 3 && (
-            <p style={{ color: '#ffaa00', marginTop: '6px' }}>NEW WEAPON UNLOCKED: [3] .44 HEAVY MAGNUM!</p>
+            <p style={{ color: '#ffaa00', marginTop: '6px' }}>UNLOCKED: [3] .44 MAGNUM &amp; [6] M67 FRAG GRENADES!</p>
+          )}
+          {stats.level === 4 && (
+            <p style={{ color: '#ff6600', marginTop: '6px' }}>UNLOCKED: [7] MOLOTOV COCKTAILS!</p>
+          )}
+          {stats.level % 5 === 0 && (
+            <p style={{ color: '#ff2222', marginTop: '6px', fontWeight: 'bold' }}>WARNING: MUTATED ABOMINATION APPROACHING!</p>
           )}
           <div className="upgrade-grid">
             <div className="upgrade-card" onClick={() => applyUpgrade('DAMAGE')}>
               <h3 style={{ color: '#ff5555' }}>Hollow-Point Rounds</h3>
-              <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#ccc' }}>+12 All Weapon Damage &amp; Heal 25 HP</p>
+              <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#ccc' }}>+12 Weapon Damage, +25 HP &amp; +1 Throwables</p>
             </div>
             <div className="upgrade-card" onClick={() => applyUpgrade('MAGAZINE')}>
               <h3 style={{ color: '#ffaa00' }}>Bandolier &amp; Mags</h3>
-              <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#ccc' }}>+2 Max Ammo (All Guns) &amp; Full Refill</p>
+              <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#ccc' }}>+2 Max Ammo (All Guns), Full Refill &amp; +1 Throwables</p>
             </div>
             <div className="upgrade-card" onClick={() => applyUpgrade('HEALTH')}>
               <h3 style={{ color: '#55ff55' }}>Adrenaline Shot</h3>
-              <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#ccc' }}>+30 Max HP &amp; Full Heal</p>
+              <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#ccc' }}>+30 Max HP, Full Heal &amp; +1 Throwables</p>
             </div>
           </div>
         </div>
