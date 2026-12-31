@@ -36,6 +36,12 @@ interface GameCanvasProps {
   resetSignal: number;
 }
 
+interface TreeCollider {
+  x: number;
+  z: number;
+  radius: number;
+}
+
 export const GameCanvas: React.FC<GameCanvasProps> = ({
   gameState,
   setGameState,
@@ -139,6 +145,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       roughness: 1,
     });
 
+    const treeColliders: TreeCollider[] = [];
+    const treeMeshes: THREE.Mesh[] = [];
+
     for (let i = 0; i < 65; i++) {
       const trunkHeight = 8 + Math.random() * 6;
       const radiusBottom = 0.35 + Math.random() * 0.35;
@@ -155,9 +164,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         tree.castShadow = true;
         tree.receiveShadow = true;
         scene.add(tree);
+
+        treeMeshes.push(tree);
+        treeColliders.push({ x, z, radius: radiusBottom + 0.38 });
       }
     }
 
+    const resolveTreeCollisions = (pos: THREE.Vector3, entityRadius = 0.35) => {
+      for (const t of treeColliders) {
+        const dx = pos.x - t.x;
+        const dz = pos.z - t.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = t.radius + entityRadius;
+        if (dist < minDist && dist > 0.0001) {
+          const push = (minDist - dist) / dist;
+          pos.x += dx * push;
+          pos.z += dz * push;
+        }
+      }
+    };
     const zombies: ZombieEntity[] = [];
     const bloodParticles: BloodParticle[] = [];
 
@@ -215,7 +240,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         triggerReload();
       }
 
-      // Weapon switching (1, 2, 3, 4)
       const keyMap: Record<string, WeaponId> = {
         Digit1: 'PISTOL',
         Digit2: 'SHOTGUN',
@@ -235,7 +259,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const onPointerLockChange = () => {
-      // Pressing ESC automatically unlocks pointer in browser; pause the game cleanly
       if (document.pointerLockElement !== renderer.domElement && gameStateRef.current === 'PLAYING') {
         setGameState('PAUSED');
       }
@@ -281,12 +304,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         models[wId].rotation.x = 0.28;
         muzzleLight.intensity = wId === 'SHOTGUN' ? 14 : 10;
       } else {
-        // Knife slash animation
         models.KNIFE.position.z = -0.58;
         models.KNIFE.rotation.x = -0.65;
       }
 
       const zombieMeshes = zombies.map((z) => z.mesh);
+      const allTargets = [...zombieMeshes, ...treeMeshes];
 
       for (let p = 0; p < wDef.pellets; p++) {
         const spreadX = (Math.random() - 0.5) * wDef.spread;
@@ -295,8 +318,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         raycaster.far = wDef.range;
         raycaster.setFromCamera(new THREE.Vector2(spreadX, spreadY), camera);
 
-        const intersects = raycaster.intersectObjects(zombieMeshes, true);
+        const intersects = raycaster.intersectObjects(allTargets, true);
         if (intersects.length > 0) {
+          if (treeMeshes.includes(intersects[0].object as THREE.Mesh)) {
+            continue;
+          }
+
           const hitPoint = intersects[0].point;
           spawnBloodSplatter(scene, hitPoint, bloodParticles);
 
@@ -314,6 +341,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             const knockDir = new THREE.Vector3().subVectors(target.mesh.position, camera.position).normalize();
             target.mesh.position.addScaledVector(knockDir, wDef.knockback / wDef.pellets);
+            resolveTreeCollisions(target.mesh.position, 0.4);
 
             if (target.hp <= 0) {
               scene.remove(target.mesh);
@@ -341,7 +369,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousemove', onMouseMove);
@@ -373,7 +400,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      // Recover weapon recoil/slash
       WEAPON_ORDER.forEach((id) => {
         const m = models[id];
         m.position.z += (baseZ[id] - m.position.z) * 14 * dt;
@@ -413,6 +439,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           camera.position.add(move);
           camera.position.x = Math.max(-65, Math.min(65, camera.position.x));
           camera.position.z = Math.max(-65, Math.min(65, camera.position.z));
+          resolveTreeCollisions(camera.position, 0.35);
 
           headBobTimer += dt * 11;
           camera.position.y = 1.7 + Math.sin(headBobTimer) * 0.055;
@@ -447,6 +474,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (dist > 1.35) {
             toPlayer.normalize();
             z.mesh.position.addScaledVector(toPlayer, z.speed * dt);
+            resolveTreeCollisions(z.mesh.position, 0.4);
           } else if (attackCooldown <= 0) {
             attackCooldown = 0.85;
             setDamageFlash((prev) => prev + 1);
