@@ -9,6 +9,9 @@ import {
   ZombieEntity,
 } from './entities';
 import { buildWeaponModels, WEAPON_ORDER, WeaponId, WEAPONS } from './weapons';
+import { ActiveThrowable, launchThrowable, THROWABLES, ThrowableId } from './throwables';
+import { clearBloodPools, DetachedLimb, spawnBloodPool, tryDismemberZombie } from './goreSystem';
+import { BossEntity, spawnAbominationBoss } from './bossZombie';
 
 export interface PlayerStats {
   hp: number;
@@ -30,6 +33,11 @@ interface GameCanvasProps {
   setStats: React.Dispatch<React.SetStateAction<PlayerStats>>;
   activeWeapon: WeaponId;
   setActiveWeapon: React.Dispatch<React.SetStateAction<WeaponId>>;
+  activeThrowable: ThrowableId;
+  setActiveThrowable: React.Dispatch<React.SetStateAction<ThrowableId>>;
+  throwableCounts: Record<ThrowableId, number>;
+  setThrowableCounts: React.Dispatch<React.SetStateAction<Record<ThrowableId, number>>>;
+  setBossHp: React.Dispatch<React.SetStateAction<{ hp: number; maxHp: number } | null>>;
   reloading: boolean;
   setReloading: React.Dispatch<React.SetStateAction<boolean>>;
   setDamageFlash: React.Dispatch<React.SetStateAction<number>>;
@@ -49,6 +57,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   setStats,
   activeWeapon,
   setActiveWeapon,
+  activeThrowable,
+  setActiveThrowable,
+  throwableCounts,
+  setThrowableCounts,
+  setBossHp,
   reloading,
   setReloading,
   setDamageFlash,
@@ -63,6 +76,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   const activeWeaponRef = useRef(activeWeapon);
   activeWeaponRef.current = activeWeapon;
+
+  const activeThrowableRef = useRef(activeThrowable);
+  activeThrowableRef.current = activeThrowable;
+
+  const throwableCountsRef = useRef(throwableCounts);
+  throwableCountsRef.current = throwableCounts;
 
   const reloadingRef = useRef(reloading);
   reloadingRef.current = reloading;
@@ -83,7 +102,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       resetRef.current();
     }
   }, [resetSignal]);
-
   useEffect(() => {
     if (!mountRef.current) return;
 
@@ -183,19 +201,54 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
     };
+
     const zombies: ZombieEntity[] = [];
     const bloodParticles: BloodParticle[] = [];
+    const detachedLimbs: DetachedLimb[] = [];
+    const activeThrowables: ActiveThrowable[] = [];
+    let activeBoss: BossEntity | null = null;
+    let lastBossSpawnedLevel = 0;
+
+    const grantXpAndKills = (xpGain: number, killGain: number) => {
+      setStats((prev) => {
+        const newXp = prev.xp + xpGain;
+        const newKills = prev.kills + killGain;
+        if (newXp >= prev.xpToNext) {
+          sound.playLevelUp();
+          document.exitPointerLock();
+          setGameState('LEVELUP');
+          return {
+            ...prev,
+            kills: newKills,
+            level: prev.level + 1,
+            xp: newXp - prev.xpToNext,
+            xpToNext: Math.round(prev.xpToNext * 1.35),
+          };
+        }
+        return { ...prev, kills: newKills, xp: newXp };
+      });
+    };
 
     resetRef.current = () => {
       zombies.forEach((z) => scene.remove(z.mesh));
       zombies.length = 0;
       bloodParticles.forEach((b) => scene.remove(b.mesh));
       bloodParticles.length = 0;
+      detachedLimbs.forEach((l) => scene.remove(l.mesh));
+      detachedLimbs.length = 0;
+      activeThrowables.forEach((t) => scene.remove(t.mesh));
+      activeThrowables.length = 0;
+      clearBloodPools(scene);
+      if (activeBoss) {
+        scene.remove(activeBoss.mesh);
+        activeBoss = null;
+      }
+      lastBossSpawnedLevel = 0;
+      setBossHp(null);
       camera.position.set(0, 1.7, 0);
       camera.rotation.set(0, 0, 0);
       renderer.domElement.requestPointerLock();
     };
-
     const keys: Record<string, boolean> = {};
     let lastFireTime = 0;
 
@@ -236,20 +289,44 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       if (gameStateRef.current !== 'PLAYING') return;
 
-      if (e.code === 'KeyR') {
-        triggerReload();
-      }
+      if (e.code === 'KeyR') triggerReload();
 
-      const keyMap: Record<string, WeaponId> = {
+      // Switch guns/melee (1-4)
+      const weaponMap: Record<string, WeaponId> = {
         Digit1: 'PISTOL',
         Digit2: 'SHOTGUN',
         Digit3: 'MAGNUM',
         Digit4: 'KNIFE',
       };
-      if (keyMap[e.code] && !reloadingRef.current) {
-        const chosen = keyMap[e.code];
+      if (weaponMap[e.code] && !reloadingRef.current) {
+        const chosen = weaponMap[e.code];
         if (statsRef.current.level >= WEAPONS[chosen].unlockLevel) {
           setActiveWeapon(chosen);
+        }
+      }
+
+      // Switch throwables (5-7)
+      const throwMap: Record<string, ThrowableId> = {
+        Digit5: 'FLARE',
+        Digit6: 'GRENADE',
+        Digit7: 'MOLOTOV',
+      };
+      if (throwMap[e.code]) {
+        const chosenT = throwMap[e.code];
+        if (statsRef.current.level >= THROWABLES[chosenT].unlockLevel) {
+          setActiveThrowable(chosenT);
+        }
+      }
+
+      // Throw selected item with [G]
+      if (e.code === 'KeyG') {
+        const tId = activeThrowableRef.current;
+        if (
+          statsRef.current.level >= THROWABLES[tId].unlockLevel &&
+          throwableCountsRef.current[tId] > 0
+        ) {
+          setThrowableCounts((prev) => ({ ...prev, [tId]: prev[tId] - 1 }));
+          launchThrowable(scene, camera, tId, activeThrowables);
         }
       }
     };
@@ -309,7 +386,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       const zombieMeshes = zombies.map((z) => z.mesh);
-      const allTargets = [...zombieMeshes, ...treeMeshes];
+      const bossMeshes = activeBoss ? [activeBoss.mesh] : [];
+      const allTargets = [...zombieMeshes, ...bossMeshes, ...treeMeshes];
 
       for (let p = 0; p < wDef.pellets; p++) {
         const spreadX = (Math.random() - 0.5) * wDef.spread;
@@ -320,50 +398,59 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const intersects = raycaster.intersectObjects(allTargets, true);
         if (intersects.length > 0) {
-          if (treeMeshes.includes(intersects[0].object as THREE.Mesh)) {
-            continue;
-          }
+          if (treeMeshes.includes(intersects[0].object as THREE.Mesh)) continue;
 
           const hitPoint = intersects[0].point;
           spawnBloodSplatter(scene, hitPoint, bloodParticles);
 
           let hitObj: THREE.Object3D | null = intersects[0].object;
-          while (hitObj && !zombieMeshes.includes(hitObj as THREE.Group)) {
+          while (
+            hitObj &&
+            !zombieMeshes.includes(hitObj as THREE.Group) &&
+            hitObj !== activeBoss?.mesh
+          ) {
             hitObj = hitObj.parent;
           }
+
+          // Check if Boss was hit
+          if (activeBoss && hitObj === activeBoss.mesh) {
+            const totalDmg = wDef.damage + statsRef.current.damageBonus / wDef.pellets;
+            activeBoss.hp -= hitPoint.y > 2.8 ? totalDmg * 1.4 : totalDmg;
+            sound.playZombieHit();
+
+            if (activeBoss.hp <= 0) {
+              spawnBloodPool(scene, activeBoss.mesh.position, 2.4);
+              scene.remove(activeBoss.mesh);
+              activeBoss = null;
+              setBossHp(null);
+              grantXpAndKills(250, 1);
+            } else {
+              setBossHp({ hp: activeBoss.hp, maxHp: activeBoss.maxHp });
+            }
+            continue;
+          }
+
+          // Check if regular Zombie was hit
           const hitIndex = zombies.findIndex((z) => z.mesh === hitObj);
           if (hitIndex !== -1) {
             const target = zombies[hitIndex];
             const isHeadshot = hitPoint.y > 1.55;
-            const totalDmg = wDef.damage + statsRef.current.damageBonus / wDef.pellets;
-            target.hp -= isHeadshot ? totalDmg * 1.6 : totalDmg;
+            const rawDmg = wDef.damage + statsRef.current.damageBonus / wDef.pellets;
+            const totalDmg = isHeadshot ? rawDmg * 1.6 : rawDmg;
+            target.hp -= totalDmg;
             sound.playZombieHit();
+
+            tryDismemberZombie(scene, target, hitPoint, totalDmg, detachedLimbs);
 
             const knockDir = new THREE.Vector3().subVectors(target.mesh.position, camera.position).normalize();
             target.mesh.position.addScaledVector(knockDir, wDef.knockback / wDef.pellets);
             resolveTreeCollisions(target.mesh.position, 0.4);
 
             if (target.hp <= 0) {
+              spawnBloodPool(scene, target.mesh.position, 1.0);
               scene.remove(target.mesh);
               zombies.splice(hitIndex, 1);
-
-              setStats((prev) => {
-                const newXp = prev.xp + 35;
-                const newKills = prev.kills + 1;
-                if (newXp >= prev.xpToNext) {
-                  sound.playLevelUp();
-                  document.exitPointerLock();
-                  setGameState('LEVELUP');
-                  return {
-                    ...prev,
-                    kills: newKills,
-                    level: prev.level + 1,
-                    xp: newXp - prev.xpToNext,
-                    xpToNext: Math.round(prev.xpToNext * 1.35),
-                  };
-                }
-                return { ...prev, kills: newKills, xp: newXp };
-              });
+              grantXpAndKills(35, 1);
             }
           }
         }
@@ -414,6 +501,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           flashlight.intensity += (12 - flashlight.intensity) * 10 * dt;
         }
 
+        // Update blood droplets
         for (let i = bloodParticles.length - 1; i >= 0; i--) {
           const b = bloodParticles[i];
           b.life -= dt;
@@ -425,6 +513,111 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Update dismembered limbs
+        for (let i = detachedLimbs.length - 1; i >= 0; i--) {
+          const limb = detachedLimbs[i];
+          limb.life -= dt;
+          if (limb.mesh.position.y > 0.12) {
+            limb.vel.y -= 9.8 * dt;
+            limb.mesh.position.addScaledVector(limb.vel, dt);
+            limb.mesh.rotation.x += limb.rotVel.x * dt;
+            limb.mesh.rotation.z += limb.rotVel.z * dt;
+          }
+          if (limb.life <= 0) {
+            scene.remove(limb.mesh);
+            detachedLimbs.splice(i, 1);
+          }
+        }
+        // Update active throwables (Flares, Frag Grenades, Molotovs)
+        let activeFlarePos: THREE.Vector3 | null = null;
+        for (let i = activeThrowables.length - 1; i >= 0; i--) {
+          const t = activeThrowables[i];
+          const def = THROWABLES[t.type];
+          t.timer -= dt;
+
+          if (t.mesh.position.y > 0.12) {
+            t.vel.y -= 14 * dt;
+            t.mesh.position.addScaledVector(t.vel, dt);
+            t.mesh.rotation.x += 5 * dt;
+            if (t.mesh.position.y <= 0.12) {
+              t.mesh.position.y = 0.12;
+              t.vel.set(0, 0, 0);
+            }
+          }
+
+          if (t.type === 'FLARE') {
+            activeFlarePos = t.mesh.position;
+            t.light.intensity = 10 + Math.random() * 6;
+            if (t.timer <= 0) {
+              scene.remove(t.mesh);
+              activeThrowables.splice(i, 1);
+            }
+          } else if (t.type === 'GRENADE' && t.timer <= 0) {
+            sound.playGunshot();
+            muzzleLight.intensity = 22;
+            spawnBloodPool(scene, t.mesh.position, 1.8);
+
+            for (let zi = zombies.length - 1; zi >= 0; zi--) {
+              const z = zombies[zi];
+              if (z.mesh.position.distanceTo(t.mesh.position) <= def.radius) {
+                spawnBloodSplatter(scene, z.mesh.position, bloodParticles);
+                spawnBloodPool(scene, z.mesh.position, 1.2);
+                scene.remove(z.mesh);
+                zombies.splice(zi, 1);
+                grantXpAndKills(35, 1);
+              }
+            }
+            if (activeBoss && activeBoss.mesh.position.distanceTo(t.mesh.position) <= def.radius) {
+              activeBoss.hp -= def.damage;
+              if (activeBoss.hp <= 0) {
+                scene.remove(activeBoss.mesh);
+                activeBoss = null;
+                setBossHp(null);
+                grantXpAndKills(250, 1);
+              } else {
+                setBossHp({ hp: activeBoss.hp, maxHp: activeBoss.maxHp });
+              }
+            }
+            scene.remove(t.mesh);
+            activeThrowables.splice(i, 1);
+          } else if (t.type === 'MOLOTOV') {
+            if (t.timer <= 0 && !t.burning) {
+              t.burning = true;
+              t.light.intensity = 16;
+            }
+            if (t.burning) {
+              t.light.intensity = 12 + Math.random() * 6;
+              for (let zi = zombies.length - 1; zi >= 0; zi--) {
+                const z = zombies[zi];
+                if (z.mesh.position.distanceTo(t.mesh.position) <= def.radius) {
+                  z.hp -= def.damage * dt;
+                  if (z.hp <= 0) {
+                    spawnBloodPool(scene, z.mesh.position, 1.0);
+                    scene.remove(z.mesh);
+                    zombies.splice(zi, 1);
+                    grantXpAndKills(35, 1);
+                  }
+                }
+              }
+              if (activeBoss && activeBoss.mesh.position.distanceTo(t.mesh.position) <= def.radius) {
+                activeBoss.hp -= def.damage * dt;
+                if (activeBoss.hp <= 0) {
+                  scene.remove(activeBoss.mesh);
+                  activeBoss = null;
+                  setBossHp(null);
+                  grantXpAndKills(250, 1);
+                } else {
+                  setBossHp({ hp: activeBoss.hp, maxHp: activeBoss.maxHp });
+                }
+              }
+            }
+            if (t.timer <= -6.0) {
+              scene.remove(t.mesh);
+              activeThrowables.splice(i, 1);
+            }
+          }
+        }
+        // Player Movement
         const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
         const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
         const move = new THREE.Vector3();
@@ -447,6 +640,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           camera.position.y += (1.7 - camera.position.y) * 8 * dt;
         }
 
+        // Spawn Boss every 5 levels
+        if (
+          statsRef.current.level % 5 === 0 &&
+          !activeBoss &&
+          lastBossSpawnedLevel !== statsRef.current.level
+        ) {
+          lastBossSpawnedLevel = statsRef.current.level;
+          activeBoss = spawnAbominationBoss(scene, statsRef.current.level, zombieSkinTex, zombieClothesTex);
+          setBossHp({ hp: activeBoss.hp, maxHp: activeBoss.maxHp });
+        }
+
+        // Spawn regular zombies
         spawnTimer += dt;
         const spawnInterval = Math.max(0.85, 2.8 - statsRef.current.level * 0.2);
         if (spawnTimer >= spawnInterval && zombies.length < 20 + statsRef.current.level * 3) {
@@ -454,15 +659,54 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           zombies.push(spawnTerrifyingZombie(scene, statsRef.current.level, zombieSkinTex, zombieClothesTex));
         }
 
+        // Update Boss AI
+        if (activeBoss) {
+          const toPlayer = new THREE.Vector3(
+            camera.position.x - activeBoss.mesh.position.x,
+            0,
+            camera.position.z - activeBoss.mesh.position.z
+          );
+          const bossDist = toPlayer.length();
+          activeBoss.mesh.lookAt(camera.position.x, 0, camera.position.z);
+          activeBoss.walkPhase += dt * 4.5;
+          activeBoss.leftArm.rotation.x = Math.sin(activeBoss.walkPhase) * 0.35;
+          activeBoss.rightArm.rotation.x = -Math.sin(activeBoss.walkPhase) * 0.35;
+          activeBoss.slamCooldown = Math.max(0, activeBoss.slamCooldown - dt);
+
+          if (bossDist > 2.3) {
+            toPlayer.normalize();
+            activeBoss.mesh.position.addScaledVector(toPlayer, activeBoss.speed * dt);
+          } else if (activeBoss.slamCooldown <= 0) {
+            activeBoss.slamCooldown = 1.3;
+            setDamageFlash((prev) => prev + 1);
+            sound.playZombieHit();
+            setStats((prev) => {
+              const nextHp = prev.hp - 30;
+              if (nextHp <= 0) {
+                document.exitPointerLock();
+                setGameState('GAMEOVER');
+                return { ...prev, hp: 0 };
+              }
+              return { ...prev, hp: nextHp };
+            });
+          }
+        }
+
+        // Update Regular Zombies AI (Flares distract nearby zombies!)
         attackCooldown = Math.max(0, attackCooldown - dt);
         for (const z of zombies) {
-          const toPlayer = new THREE.Vector3(
-            camera.position.x - z.mesh.position.x,
+          let targetPos = camera.position;
+          if (activeFlarePos && z.mesh.position.distanceTo(activeFlarePos) < 14) {
+            targetPos = activeFlarePos;
+          }
+
+          const toTarget = new THREE.Vector3(
+            targetPos.x - z.mesh.position.x,
             0,
-            camera.position.z - z.mesh.position.z
+            targetPos.z - z.mesh.position.z
           );
-          const dist = toPlayer.length();
-          z.mesh.lookAt(camera.position.x, 0, camera.position.z);
+          const dist = toTarget.length();
+          z.mesh.lookAt(targetPos.x, 0, targetPos.z);
 
           z.walkPhase += dt * z.speed * 3.2;
           z.leftLeg.rotation.x = Math.sin(z.walkPhase) * 0.55;
@@ -472,10 +716,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           z.mesh.rotation.z = Math.sin(z.walkPhase) * 0.06;
 
           if (dist > 1.35) {
-            toPlayer.normalize();
-            z.mesh.position.addScaledVector(toPlayer, z.speed * dt);
+            toTarget.normalize();
+            z.mesh.position.addScaledVector(toTarget, z.speed * dt);
             resolveTreeCollisions(z.mesh.position, 0.4);
-          } else if (attackCooldown <= 0) {
+          } else if (targetPos === camera.position && attackCooldown <= 0) {
             attackCooldown = 0.85;
             setDamageFlash((prev) => prev + 1);
             sound.playZombieHit();
@@ -509,7 +753,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         mountRef.current.removeChild(renderer.domElement);
       }
     };
-  }, [setActiveWeapon, setDamageFlash, setGameState, setReloading, setStats]);
+  }, [setActiveThrowable, setActiveWeapon, setBossHp, setDamageFlash, setGameState, setReloading, setStats, setThrowableCounts]);
 
   return <div ref={mountRef} style={{ width: '100%', height: '100%' }} />;
 };
