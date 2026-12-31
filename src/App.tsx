@@ -243,12 +243,14 @@ export default function App() {
         </>
       )}
       {gameState === 'PAUSED' && (
-        <PauseMenu
+     <PauseMenu
           level={stats.level}
           kills={stats.kills}
           hp={stats.hp}
           maxHp={stats.maxHp}
           activeWeapon={activeWeapon}
+          activeThrowable={activeThrowable}
+          throwableCounts={throwableCounts}
           onResume={resumeGame}
           onRestart={startGame}
         />
