@@ -4,18 +4,18 @@ import { sound } from './sound';
 import { createHorrorTextures } from './textures';
 import {
   BloodParticle,
-  createDetailedPistol,
   spawnBloodSplatter,
   spawnTerrifyingZombie,
   ZombieEntity,
 } from './entities';
+import { buildWeaponModels, WEAPON_ORDER, WeaponId, WEAPONS } from './weapons';
 
 export interface PlayerStats {
   hp: number;
   maxHp: number;
-  ammo: number;
-  maxAmmo: number;
-  damage: number;
+  ammoByWeapon: Record<WeaponId, number>;
+  maxAmmoBonus: number;
+  damageBonus: number;
   speed: number;
   level: number;
   xp: number;
@@ -24,10 +24,12 @@ export interface PlayerStats {
 }
 
 interface GameCanvasProps {
-  gameState: 'START' | 'PLAYING' | 'LEVELUP' | 'GAMEOVER';
-  setGameState: React.Dispatch<React.SetStateAction<'START' | 'PLAYING' | 'LEVELUP' | 'GAMEOVER'>>;
+  gameState: 'START' | 'PLAYING' | 'PAUSED' | 'LEVELUP' | 'GAMEOVER';
+  setGameState: React.Dispatch<React.SetStateAction<'START' | 'PLAYING' | 'PAUSED' | 'LEVELUP' | 'GAMEOVER'>>;
   stats: PlayerStats;
   setStats: React.Dispatch<React.SetStateAction<PlayerStats>>;
+  activeWeapon: WeaponId;
+  setActiveWeapon: React.Dispatch<React.SetStateAction<WeaponId>>;
   reloading: boolean;
   setReloading: React.Dispatch<React.SetStateAction<boolean>>;
   setDamageFlash: React.Dispatch<React.SetStateAction<number>>;
@@ -39,6 +41,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   setGameState,
   stats,
   setStats,
+  activeWeapon,
+  setActiveWeapon,
   reloading,
   setReloading,
   setDamageFlash,
@@ -51,10 +55,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
 
+  const activeWeaponRef = useRef(activeWeapon);
+  activeWeaponRef.current = activeWeapon;
+
   const reloadingRef = useRef(reloading);
   reloadingRef.current = reloading;
 
   const resetRef = useRef<(() => void) | null>(null);
+  const weaponModelsRef = useRef<Record<WeaponId, THREE.Group> | null>(null);
+
+  useEffect(() => {
+    if (weaponModelsRef.current) {
+      WEAPON_ORDER.forEach((id) => {
+        weaponModelsRef.current![id].visible = id === activeWeapon;
+      });
+    }
+  }, [activeWeapon]);
 
   useEffect(() => {
     if (resetSignal > 0 && resetRef.current) {
@@ -83,11 +99,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     renderer.toneMappingExposure = 1.1;
     mountRef.current.appendChild(renderer.domElement);
 
-    // Faint cold moonlight
     const ambient = new THREE.AmbientLight(0x0b1018, 0.45);
     scene.add(ambient);
 
-    // Shadow-casting tactical flashlight
     const flashlight = new THREE.SpotLight(0xfff4dc, 12, 42, Math.PI / 5.2, 0.5, 1.1);
     flashlight.castShadow = true;
     flashlight.shadow.mapSize.width = 1024;
@@ -99,11 +113,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     camera.add(flashlight);
     camera.add(flashlight.target);
 
-    const { pistol, slide, muzzleLight } = createDetailedPistol();
-    camera.add(pistol);
+    const { models, muzzleLight } = buildWeaponModels();
+    weaponModelsRef.current = models;
+    Object.values(models).forEach((m) => camera.add(m));
+    camera.add(muzzleLight);
     scene.add(camera);
 
-    // Textured muddy ground receiving shadows
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(150, 150),
       new THREE.MeshStandardMaterial({
@@ -117,7 +132,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     ground.receiveShadow = true;
     scene.add(ground);
 
-    // Gnarled shadow-casting dead trees
     const treeMat = new THREE.MeshStandardMaterial({
       map: barkTex,
       bumpMap: barkTex,
@@ -158,14 +172,73 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const keys: Record<string, boolean> = {};
+    let lastFireTime = 0;
+
+    const triggerReload = () => {
+      const wId = activeWeaponRef.current;
+      const wDef = WEAPONS[wId];
+      if (wId === 'KNIFE' || reloadingRef.current) return;
+      const maxMag = wDef.maxAmmo + statsRef.current.maxAmmoBonus;
+      if (statsRef.current.ammoByWeapon[wId] >= maxMag) return;
+
+      setReloading(true);
+      sound.playReload();
+      setTimeout(() => {
+        setStats((prev) => ({
+          ...prev,
+          ammoByWeapon: {
+            ...prev.ammoByWeapon,
+            [wId]: wDef.maxAmmo + prev.maxAmmoBonus,
+          },
+        }));
+        setReloading(false);
+      }, wDef.reloadTimeMs);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       keys[e.code] = true;
-      if (e.code === 'KeyR' && gameStateRef.current === 'PLAYING') {
+
+      if (e.code === 'KeyP') {
+        if (gameStateRef.current === 'PLAYING') {
+          document.exitPointerLock();
+          setGameState('PAUSED');
+        } else if (gameStateRef.current === 'PAUSED') {
+          setGameState('PLAYING');
+          renderer.domElement.requestPointerLock();
+        }
+        return;
+      }
+
+      if (gameStateRef.current !== 'PLAYING') return;
+
+      if (e.code === 'KeyR') {
         triggerReload();
       }
+
+      // Weapon switching (1, 2, 3, 4)
+      const keyMap: Record<string, WeaponId> = {
+        Digit1: 'PISTOL',
+        Digit2: 'SHOTGUN',
+        Digit3: 'MAGNUM',
+        Digit4: 'KNIFE',
+      };
+      if (keyMap[e.code] && !reloadingRef.current) {
+        const chosen = keyMap[e.code];
+        if (statsRef.current.level >= WEAPONS[chosen].unlockLevel) {
+          setActiveWeapon(chosen);
+        }
+      }
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
       keys[e.code] = false;
+    };
+
+    const onPointerLockChange = () => {
+      // Pressing ESC automatically unlocks pointer in browser; pause the game cleanly
+      if (document.pointerLockElement !== renderer.domElement && gameStateRef.current === 'PLAYING') {
+        setGameState('PAUSED');
+      }
     };
 
     const onMouseMove = (e: MouseEvent) => {
@@ -173,16 +246,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camera.rotation.y -= e.movementX * 0.0022;
       camera.rotation.x -= e.movementY * 0.0022;
       camera.rotation.x = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, camera.rotation.x));
-    };
-
-    const triggerReload = () => {
-      if (reloadingRef.current || statsRef.current.ammo === statsRef.current.maxAmmo) return;
-      setReloading(true);
-      sound.playReload();
-      setTimeout(() => {
-        setStats((prev) => ({ ...prev, ammo: prev.maxAmmo }));
-        setReloading(false);
-      }, 1100);
     };
 
     const onMouseDown = () => {
@@ -193,64 +256,87 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       if (reloadingRef.current) return;
 
-      if (statsRef.current.ammo <= 0) {
+      const wId = activeWeaponRef.current;
+      const wDef = WEAPONS[wId];
+      const now = performance.now();
+      if (now - lastFireTime < wDef.fireRateMs) return;
+
+      if (wId !== 'KNIFE' && statsRef.current.ammoByWeapon[wId] <= 0) {
         triggerReload();
         return;
       }
 
-      sound.playGunshot();
-      setStats((prev) => ({ ...prev, ammo: prev.ammo - 1 }));
-      pistol.position.z = -0.32;
-      pistol.rotation.x = 0.3;
-      slide.position.z = 0.06;
-      muzzleLight.intensity = 9;
+      lastFireTime = now;
 
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      if (wId !== 'KNIFE') {
+        sound.playGunshot();
+        setStats((prev) => ({
+          ...prev,
+          ammoByWeapon: {
+            ...prev.ammoByWeapon,
+            [wId]: prev.ammoByWeapon[wId] - 1,
+          },
+        }));
+        models[wId].position.z += 0.11;
+        models[wId].rotation.x = 0.28;
+        muzzleLight.intensity = wId === 'SHOTGUN' ? 14 : 10;
+      } else {
+        // Knife slash animation
+        models.KNIFE.position.z = -0.58;
+        models.KNIFE.rotation.x = -0.65;
+      }
 
       const zombieMeshes = zombies.map((z) => z.mesh);
-      const intersects = raycaster.intersectObjects(zombieMeshes, true);
 
-      if (intersects.length > 0) {
-        const hitPoint = intersects[0].point;
-        spawnBloodSplatter(scene, hitPoint, bloodParticles);
+      for (let p = 0; p < wDef.pellets; p++) {
+        const spreadX = (Math.random() - 0.5) * wDef.spread;
+        const spreadY = (Math.random() - 0.5) * wDef.spread;
+        const raycaster = new THREE.Raycaster();
+        raycaster.far = wDef.range;
+        raycaster.setFromCamera(new THREE.Vector2(spreadX, spreadY), camera);
 
-        let hitObj: THREE.Object3D | null = intersects[0].object;
-        while (hitObj && !zombieMeshes.includes(hitObj as THREE.Group)) {
-          hitObj = hitObj.parent;
-        }
-        const hitIndex = zombies.findIndex((z) => z.mesh === hitObj);
-        if (hitIndex !== -1) {
-          const target = zombies[hitIndex];
-          // Extra headshot damage if hit high
-          const isHeadshot = hitPoint.y > 1.55;
-          target.hp -= isHeadshot ? statsRef.current.damage * 1.6 : statsRef.current.damage;
-          sound.playZombieHit();
+        const intersects = raycaster.intersectObjects(zombieMeshes, true);
+        if (intersects.length > 0) {
+          const hitPoint = intersects[0].point;
+          spawnBloodSplatter(scene, hitPoint, bloodParticles);
 
-          const knockDir = new THREE.Vector3().subVectors(target.mesh.position, camera.position).normalize();
-          target.mesh.position.addScaledVector(knockDir, 0.65);
+          let hitObj: THREE.Object3D | null = intersects[0].object;
+          while (hitObj && !zombieMeshes.includes(hitObj as THREE.Group)) {
+            hitObj = hitObj.parent;
+          }
+          const hitIndex = zombies.findIndex((z) => z.mesh === hitObj);
+          if (hitIndex !== -1) {
+            const target = zombies[hitIndex];
+            const isHeadshot = hitPoint.y > 1.55;
+            const totalDmg = wDef.damage + statsRef.current.damageBonus / wDef.pellets;
+            target.hp -= isHeadshot ? totalDmg * 1.6 : totalDmg;
+            sound.playZombieHit();
 
-          if (target.hp <= 0) {
-            scene.remove(target.mesh);
-            zombies.splice(hitIndex, 1);
+            const knockDir = new THREE.Vector3().subVectors(target.mesh.position, camera.position).normalize();
+            target.mesh.position.addScaledVector(knockDir, wDef.knockback / wDef.pellets);
 
-            setStats((prev) => {
-              const newXp = prev.xp + 35;
-              const newKills = prev.kills + 1;
-              if (newXp >= prev.xpToNext) {
-                sound.playLevelUp();
-                document.exitPointerLock();
-                setGameState('LEVELUP');
-                return {
-                  ...prev,
-                  kills: newKills,
-                  level: prev.level + 1,
-                  xp: newXp - prev.xpToNext,
-                  xpToNext: Math.round(prev.xpToNext * 1.35),
-                };
-              }
-              return { ...prev, kills: newKills, xp: newXp };
-            });
+            if (target.hp <= 0) {
+              scene.remove(target.mesh);
+              zombies.splice(hitIndex, 1);
+
+              setStats((prev) => {
+                const newXp = prev.xp + 35;
+                const newKills = prev.kills + 1;
+                if (newXp >= prev.xpToNext) {
+                  sound.playLevelUp();
+                  document.exitPointerLock();
+                  setGameState('LEVELUP');
+                  return {
+                    ...prev,
+                    kills: newKills,
+                    level: prev.level + 1,
+                    xp: newXp - prev.xpToNext,
+                    xpToNext: Math.round(prev.xpToNext * 1.35),
+                  };
+                }
+                return { ...prev, kills: newKills, xp: newXp };
+              });
+            }
           }
         }
       }
@@ -260,6 +346,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
 
     const onResize = () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -274,37 +361,44 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let headBobTimer = 0;
     let animId = 0;
 
+    const baseZ: Record<WeaponId, number> = {
+      PISTOL: -0.42,
+      SHOTGUN: -0.48,
+      MAGNUM: -0.42,
+      KNIFE: -0.38,
+    };
+
     const animate = (now: number) => {
       animId = requestAnimationFrame(animate);
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      // Pistol & slide recoil recovery
-      pistol.position.z += (-0.42 - pistol.position.z) * 14 * dt;
-      pistol.rotation.x += (0 - pistol.rotation.x) * 14 * dt;
-      slide.position.z += (0 - slide.position.z) * 18 * dt;
+      // Recover weapon recoil/slash
+      WEAPON_ORDER.forEach((id) => {
+        const m = models[id];
+        m.position.z += (baseZ[id] - m.position.z) * 14 * dt;
+        m.rotation.x += (0 - m.rotation.x) * 14 * dt;
+      });
       muzzleLight.intensity = Math.max(0, muzzleLight.intensity - 65 * dt);
 
-      // Eerie subtle flashlight flicker
-      if (Math.random() < 0.015) {
-        flashlight.intensity = 4 + Math.random() * 6;
-      } else {
-        flashlight.intensity += (12 - flashlight.intensity) * 10 * dt;
-      }
-
-      // Update blood particles
-      for (let i = bloodParticles.length - 1; i >= 0; i--) {
-        const b = bloodParticles[i];
-        b.life -= dt;
-        b.vel.y -= 9.8 * dt;
-        b.mesh.position.addScaledVector(b.vel, dt);
-        if (b.life <= 0) {
-          scene.remove(b.mesh);
-          bloodParticles.splice(i, 1);
-        }
-      }
-
       if (gameStateRef.current === 'PLAYING') {
+        if (Math.random() < 0.015) {
+          flashlight.intensity = 4 + Math.random() * 6;
+        } else {
+          flashlight.intensity += (12 - flashlight.intensity) * 10 * dt;
+        }
+
+        for (let i = bloodParticles.length - 1; i >= 0; i--) {
+          const b = bloodParticles[i];
+          b.life -= dt;
+          b.vel.y -= 9.8 * dt;
+          b.mesh.position.addScaledVector(b.vel, dt);
+          if (b.life <= 0) {
+            scene.remove(b.mesh);
+            bloodParticles.splice(i, 1);
+          }
+        }
+
         const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
         const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
         const move = new THREE.Vector3();
@@ -320,10 +414,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           camera.position.x = Math.max(-65, Math.min(65, camera.position.x));
           camera.position.z = Math.max(-65, Math.min(65, camera.position.z));
 
-          // Realistic walking head-bob & weapon sway
           headBobTimer += dt * 11;
           camera.position.y = 1.7 + Math.sin(headBobTimer) * 0.055;
-          pistol.position.y = -0.22 + Math.cos(headBobTimer * 2) * 0.008;
         } else {
           camera.position.y += (1.7 - camera.position.y) * 8 * dt;
         }
@@ -345,7 +437,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const dist = toPlayer.length();
           z.mesh.lookAt(camera.position.x, 0, camera.position.z);
 
-          // Creepy shambling limb animation
           z.walkPhase += dt * z.speed * 3.2;
           z.leftLeg.rotation.x = Math.sin(z.walkPhase) * 0.55;
           z.rightLeg.rotation.x = -Math.sin(z.walkPhase) * 0.55;
@@ -384,12 +475,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
       window.removeEventListener('resize', onResize);
       if (mountRef.current && renderer.domElement) {
         mountRef.current.removeChild(renderer.domElement);
       }
     };
-  }, [setDamageFlash, setGameState, setReloading, setStats]);
+  }, [setActiveWeapon, setDamageFlash, setGameState, setReloading, setStats]);
 
   return <div ref={mountRef} style={{ width: '100%', height: '100%' }} />;
 };
