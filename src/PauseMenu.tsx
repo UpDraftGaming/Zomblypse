@@ -1,4 +1,5 @@
 import React from 'react';
+import { THROWABLES, THROWABLE_ORDER, ThrowableId } from './throwables';
 import { WEAPONS, WEAPON_ORDER, WeaponId } from './weapons';
 
 interface PauseMenuProps {
@@ -7,6 +8,8 @@ interface PauseMenuProps {
   hp: number;
   maxHp: number;
   activeWeapon: WeaponId;
+  activeThrowable: ThrowableId;
+  throwableCounts: Record<ThrowableId, number>;
   onResume: () => void;
   onRestart: () => void;
 }
@@ -17,55 +20,76 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   hp,
   maxHp,
   activeWeapon,
+  activeThrowable,
+  throwableCounts,
   onResume,
   onRestart,
 }) => {
   return (
-    <div className="overlay-screen" style={{ background: 'rgba(0, 0, 0, 0.82)', backdropFilter: 'blur(4px)' }}>
-      <h1 style={{ fontSize: '3.2rem', color: '#e0e0e0', textShadow: '0 0 12px #555' }}>PAUSED</h1>
-      <p style={{ color: '#999', marginBottom: '18px' }}>Take a breath. The horde is frozen.</p>
+    <div
+      className="overlay-screen"
+      style={{ background: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(5px)', padding: '20px' }}
+    >
+      <h1 style={{ fontSize: '3rem', color: '#e0e0e0', textShadow: '0 0 12px #555' }}>PAUSED</h1>
+      <p style={{ color: '#999', marginBottom: '16px' }}>Catch your breath. The forest is frozen.</p>
 
       <div
         style={{
           background: '#111',
           border: '1px solid #333',
-          padding: '18px 28px',
+          padding: '18px 26px',
           borderRadius: '6px',
-          minWidth: '340px',
+          minWidth: '380px',
+          maxWidth: '480px',
           textAlign: 'left',
-          lineHeight: 1.8,
+          lineHeight: 1.7,
         }}
       >
-        <div><strong>CURRENT LEVEL:</strong> {level}</div>
-        <div><strong>ZOMBIES KILLED:</strong> {kills}</div>
-        <div><strong>HEALTH:</strong> {hp} / {maxHp}</div>
-        <div><strong>EQUIPPED:</strong> {WEAPONS[activeWeapon].name}</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span><strong>LEVEL:</strong> {level}</span>
+          <span><strong>KILLS:</strong> {kills}</span>
+          <span><strong>HP:</strong> {hp} / {maxHp}</span>
+        </div>
 
-        <hr style={{ borderColor: '#2a2a2a', margin: '12px 0' }} />
+        <hr style={{ borderColor: '#2a2a2a', margin: '10px 0' }} />
 
         <div style={{ fontSize: '0.85rem', color: '#aaa' }}>
-          <div style={{ color: '#fff', marginBottom: '4px' }}><strong>ARSENAL &amp; CONTROLS:</strong></div>
+          <div style={{ color: '#00aaff', marginBottom: '4px' }}><strong>GUNS &amp; MELEE (KEYS 1–4):</strong></div>
           {WEAPON_ORDER.map((wId) => {
             const w = WEAPONS[wId];
             const unlocked = level >= w.unlockLevel;
+            const equipped = activeWeapon === wId;
             return (
-              <div key={w.id} style={{ color: unlocked ? '#ccc' : '#666' }}>
-                [{w.key}] {w.name} {unlocked ? '' : `(Unlocks at Level ${w.unlockLevel})`}
+              <div key={w.id} style={{ color: equipped ? '#fff' : unlocked ? '#bbb' : '#555' }}>
+                [{w.key}] {w.name} {equipped ? '◀ EQUIPPED' : unlocked ? '' : `(Unlocks Lv${w.unlockLevel})`}
               </div>
             );
           })}
-          <div style={{ marginTop: '8px', color: '#888' }}>
-            [WASD] Move · [Click] Attack · [R] Reload · [P / Esc] Pause
+
+          <div style={{ color: '#ff6600', marginTop: '10px', marginBottom: '4px' }}>
+            <strong>THROWABLES (KEYS 5–7 · PRESS [G] TO THROW):</strong>
+          </div>
+          {THROWABLE_ORDER.map((tId) => {
+            const t = THROWABLES[tId];
+            const unlocked = level >= t.unlockLevel;
+            const equipped = activeThrowable === tId;
+            return (
+              <div key={t.id} style={{ color: equipped ? '#ffcc99' : unlocked ? '#bbb' : '#555' }}>
+                [{t.key}] {t.name} ({throwableCounts[tId]}) {equipped ? '◀ READY' : unlocked ? '' : `(Unlocks Lv${t.unlockLevel})`}
+              </div>
+            );
+          })}
+
+          <hr style={{ borderColor: '#2a2a2a', margin: '10px 0' }} />
+          <div style={{ color: '#888', fontSize: '0.8rem' }}>
+            [WASD] Move · [Click] Attack · [R] Reload · [G] Throw · [P / Esc] Pause
           </div>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: '16px', marginTop: '10px' }}>
+      <div style={{ display: 'flex', gap: '16px', marginTop: '14px' }}>
         <button onClick={onResume}>RESUME SURVIVAL</button>
-        <button
-          onClick={onRestart}
-          style={{ background: '#222', borderColor: '#666' }}
-        >
+        <button onClick={onRestart} style={{ background: '#222', borderColor: '#666' }}>
           RESTART RUN
         </button>
       </div>
