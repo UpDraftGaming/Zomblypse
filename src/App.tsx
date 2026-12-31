@@ -3,6 +3,7 @@ import { GameCanvas, PlayerStats } from './GameCanvas';
 import { PauseMenu } from './PauseMenu';
 import { sound } from './sound';
 import { WEAPONS, WEAPON_ORDER, WeaponId } from './weapons';
+import { MobileWarning } from './MobileWarning';
 
 export default function App() {
   const [gameState, setGameState] = useState<'START' | 'PLAYING' | 'PAUSED' | 'LEVELUP' | 'GAMEOVER'>('START');
