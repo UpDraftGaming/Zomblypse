@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { sound } from './sound';
 import { THROWABLES, THROWABLE_ORDER, ThrowableId } from './throwables';
 import { WEAPONS, WEAPON_ORDER, WeaponId } from './weapons';
 
@@ -25,30 +26,54 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   onResume,
   onRestart,
 }) => {
+  const [muted, setMuted] = useState(sound.muted);
+
+  const handleToggleMute = () => {
+    setMuted(sound.toggleMute());
+  };
+
   return (
     <div
       className="overlay-screen"
       style={{ background: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(5px)', padding: '20px' }}
     >
       <h1 style={{ fontSize: '3rem', color: '#e0e0e0', textShadow: '0 0 12px #555' }}>PAUSED</h1>
-      <p style={{ color: '#999', marginBottom: '16px' }}>Catch your breath. The forest is frozen.</p>
+      <p style={{ color: '#999', marginBottom: '12px' }}>Catch your breath. The forest is frozen.</p>
 
       <div
         style={{
           background: '#111',
           border: '1px solid #333',
-          padding: '18px 26px',
+          padding: '16px 24px',
           borderRadius: '6px',
           minWidth: '380px',
           maxWidth: '480px',
           textAlign: 'left',
-          lineHeight: 1.7,
+          lineHeight: 1.65,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span><strong>LEVEL:</strong> {level}</span>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span><strong>LEVEL:</strong> {level} (Endless)</span>
           <span><strong>KILLS:</strong> {kills}</span>
           <span><strong>HP:</strong> {hp} / {maxHp}</span>
+        </div>
+
+        <hr style={{ borderColor: '#2a2a2a', margin: '10px 0' }} />
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '0.9rem', color: '#ccc' }}><strong>GAME AUDIO:</strong></span>
+          <button
+            onClick={handleToggleMute}
+            style={{
+              marginTop: 0,
+              padding: '6px 16px',
+              fontSize: '0.85rem',
+              background: muted ? '#550000' : '#1b2b1b',
+              borderColor: muted ? '#ff3333' : '#44aa44',
+            }}
+          >
+            {muted ? '🔇 SOUND: OFF' : '🔊 SOUND: ON'}
+          </button>
         </div>
 
         <hr style={{ borderColor: '#2a2a2a', margin: '10px 0' }} />
@@ -66,7 +91,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
             );
           })}
 
-          <div style={{ color: '#ff6600', marginTop: '10px', marginBottom: '4px' }}>
+          <div style={{ color: '#ff6600', marginTop: '8px', marginBottom: '4px' }}>
             <strong>THROWABLES (KEYS 5–7 · PRESS [G] TO THROW):</strong>
           </div>
           {THROWABLE_ORDER.map((tId) => {
