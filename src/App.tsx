@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ExtractionState } from './extractionFinale';
 import { GameCanvas, PlayerStats } from './GameCanvas';
 import { MobileWarning } from './MobileWarning';
 import { PauseMenu } from './PauseMenu';
@@ -6,8 +7,10 @@ import { sound } from './sound';
 import { THROWABLES, THROWABLE_ORDER, ThrowableId } from './throwables';
 import { WEAPONS, WEAPON_ORDER, WeaponId } from './weapons';
 
+export type GameStateType = 'START' | 'PLAYING' | 'PAUSED' | 'LEVELUP' | 'GAMEOVER' | 'EXTRACTED';
+
 export default function App() {
-  const [gameState, setGameState] = useState<'START' | 'PLAYING' | 'PAUSED' | 'LEVELUP' | 'GAMEOVER'>('START');
+  const [gameState, setGameState] = useState<GameStateType>('START');
   const [activeWeapon, setActiveWeapon] = useState<WeaponId>('PISTOL');
   const [activeThrowable, setActiveThrowable] = useState<ThrowableId>('FLARE');
   const [throwableCounts, setThrowableCounts] = useState<Record<ThrowableId, number>>({
@@ -16,6 +19,8 @@ export default function App() {
     MOLOTOV: 2,
   });
   const [bossHp, setBossHp] = useState<{ hp: number; maxHp: number } | null>(null);
+  const [extractionStatus, setExtractionStatus] = useState<ExtractionState | null>(null);
+  const [pickupBanner, setPickupBanner] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
   const [damageFlash, setDamageFlash] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
@@ -37,13 +42,14 @@ export default function App() {
     xpToNext: 100,
     kills: 0,
   });
-
   const startGame = () => {
     sound.startHorrorAmbience();
     setActiveWeapon('PISTOL');
     setActiveThrowable('FLARE');
     setThrowableCounts({ FLARE: 3, GRENADE: 2, MOLOTOV: 2 });
     setBossHp(null);
+    setExtractionStatus(null);
+    setPickupBanner(null);
     setReloading(false);
     setStats({
       hp: 100,
@@ -65,6 +71,7 @@ export default function App() {
     setGameState('PLAYING');
     setResetSignal((prev) => prev + 1);
   };
+
   const pauseGame = () => {
     document.exitPointerLock();
     setGameState('PAUSED');
@@ -96,7 +103,6 @@ export default function App() {
       };
     });
 
-    // Resupply +1 of each throwable on every level up
     setThrowableCounts((prev) => ({
       FLARE: prev.FLARE + 1,
       GRENADE: prev.GRENADE + 1,
@@ -106,7 +112,6 @@ export default function App() {
     setGameState('PLAYING');
     document.querySelector('canvas')?.requestPointerLock();
   };
-
   const currentWeaponDef = WEAPONS[activeWeapon];
   const currentAmmo = stats.ammoByWeapon[activeWeapon];
   const currentMaxAmmo = currentWeaponDef.maxAmmo + stats.maxAmmoBonus;
@@ -126,6 +131,8 @@ export default function App() {
         throwableCounts={throwableCounts}
         setThrowableCounts={setThrowableCounts}
         setBossHp={setBossHp}
+        setExtractionStatus={setExtractionStatus}
+        setPickupBanner={setPickupBanner}
         reloading={reloading}
         setReloading={setReloading}
         setDamageFlash={setDamageFlash}
@@ -133,6 +140,7 @@ export default function App() {
       />
 
       {damageFlash > 0 && <div key={damageFlash} className="damage-flash" />}
+
       {gameState === 'PLAYING' && (
         <>
           <div className="crosshair" />
@@ -145,16 +153,44 @@ export default function App() {
                 </div>
               </div>
 
-              {bossHp && (
-                <div className="stat-box" style={{ borderColor: '#ff2222', minWidth: '280px', textAlign: 'center' }}>
-                  <div style={{ color: '#ff3333', fontWeight: 'bold', letterSpacing: '1px' }}>
-                    MUTATED ABOMINATION
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
+                {bossHp && (
+                  <div className="stat-box" style={{ borderColor: '#ff2222', minWidth: '280px', textAlign: 'center' }}>
+                    <div style={{ color: '#ff3333', fontWeight: 'bold', letterSpacing: '1px' }}>
+                      MUTATED ABOMINATION
+                    </div>
+                    <div className="hp-bar" style={{ width: '100%' }}>
+                      <div className="hp-fill" style={{ width: `${Math.max(0, (bossHp.hp / bossHp.maxHp) * 100)}%` }} />
+                    </div>
                   </div>
-                  <div className="hp-bar" style={{ width: '100%' }}>
-                    <div className="hp-fill" style={{ width: `${Math.max(0, (bossHp.hp / bossHp.maxHp) * 100)}%` }} />
+                )}
+
+                {extractionStatus && extractionStatus.active && (
+                  <div
+                    className="stat-box"
+                    style={{
+                      borderColor: '#00ff66',
+                      background: 'rgba(0, 35, 15, 0.88)',
+                      color: '#66ffaa',
+                      textAlign: 'center',
+                      fontWeight: 'bold',
+                    }}
+                  >
+                    {extractionStatus.insideZone
+                      ? `🚁 HELICOPTER EXTRACTION IN: ${extractionStatus.timeRemaining}s (HOLD THE ZONE!)`
+                      : `🚁 LEVEL 30 RESCUE LZ DETECTED — ${extractionStatus.distanceMeters}m AWAY`}
                   </div>
-                </div>
-              )}
+                )}
+
+                {pickupBanner && (
+                  <div
+                    className="stat-box"
+                    style={{ borderColor: '#00ccff', color: '#88eeff', padding: '6px 14px', fontSize: '0.9rem' }}
+                  >
+                    {pickupBanner}
+                  </div>
+                )}
+              </div>
 
               <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
                 <div className="stat-box">KILLS: {stats.kills}</div>
@@ -173,7 +209,6 @@ export default function App() {
                 </button>
               </div>
             </div>
-
             <div className="bottom-bar">
               <div className="stat-box">
                 <div>HP: {stats.hp} / {stats.maxHp}</div>
@@ -243,7 +278,7 @@ export default function App() {
         </>
       )}
       {gameState === 'PAUSED' && (
-     <PauseMenu
+        <PauseMenu
           level={stats.level}
           kills={stats.kills}
           hp={stats.hp}
@@ -260,7 +295,7 @@ export default function App() {
         <div className="overlay-screen">
           <h1>ZOMBLYPSE</h1>
           <p style={{ maxWidth: '520px', lineHeight: '1.6', color: '#aaa' }}>
-            Survive the pitch-black forest. Unlock the Shotgun (Lv2), Frag Grenades &amp; .44 Magnum (Lv3), and Molotovs (Lv4). Beware the Abomination every 5 levels.
+            Survive the pitch-black forest. Scavenge supply drops, unlock heavy weapons &amp; grenades, and reach Level 30 to call in the rescue helicopter.
           </p>
           <button onClick={startGame}>ENTER THE DARKNESS</button>
         </div>
@@ -281,6 +316,11 @@ export default function App() {
           {stats.level % 5 === 0 && (
             <p style={{ color: '#ff2222', marginTop: '6px', fontWeight: 'bold' }}>WARNING: MUTATED ABOMINATION APPROACHING!</p>
           )}
+          {stats.level === 30 && (
+            <p style={{ color: '#00ff66', marginTop: '6px', fontWeight: 'bold' }}>
+              RESCUE HELICOPTER INBOUND! FOLLOW THE GREEN SKY-BEAM TO EXTRACT!
+            </p>
+          )}
           <div className="upgrade-grid">
             <div className="upgrade-card" onClick={() => applyUpgrade('DAMAGE')}>
               <h3 style={{ color: '#ff5555' }}>Hollow-Point Rounds</h3>
@@ -297,7 +337,6 @@ export default function App() {
           </div>
         </div>
       )}
-
       {gameState === 'GAMEOVER' && (
         <div className="overlay-screen">
           <h1>YOU DIED</h1>
@@ -305,6 +344,23 @@ export default function App() {
             Reached Level {stats.level} · {stats.kills} Zombies Eliminated
           </p>
           <button onClick={startGame}>TRY AGAIN</button>
+        </div>
+      )}
+
+      {gameState === 'EXTRACTED' && (
+        <div className="overlay-screen">
+          <h1 style={{ color: '#00ff66', textShadow: '0 0 20px #00ff66' }}>EXTRACTED!</h1>
+          <p style={{ maxWidth: '500px', lineHeight: '1.6', color: '#ccc', fontSize: '1.1rem' }}>
+            You survived the forest to Level {stats.level}, held the Landing Zone, and escaped with <strong>{stats.kills} kills</strong>!
+          </p>
+          <div style={{ display: 'flex', gap: '16px', marginTop: '12px' }}>
+            <button onClick={resumeGame} style={{ background: '#004d26', borderColor: '#00ff66' }}>
+              STAY IN ENDLESS MODE
+            </button>
+            <button onClick={startGame} style={{ background: '#222', borderColor: '#666' }}>
+              NEW RUN
+            </button>
+          </div>
         </div>
       )}
     </>
