@@ -1,19 +1,32 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private droneStarted = false;
+  public muted = false;
 
   private init() {
     if (!this.ctx) {
       this.ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : 1;
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
   }
 
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
+    }
+    return this.muted;
+  }
+
   startHorrorAmbience() {
     this.init();
-    if (!this.ctx || this.droneStarted) return;
+    if (!this.ctx || !this.masterGain || this.droneStarted) return;
     this.droneStarted = true;
 
     const osc1 = this.ctx.createOscillator();
@@ -24,17 +37,16 @@ class SoundEngine {
     osc1.type = 'sawtooth';
     osc2.type = 'triangle';
     osc1.frequency.value = 42;
-    osc2.frequency.value = 44.5; // Dissonant horror beat frequency
+    osc2.frequency.value = 44.5;
 
     filter.type = 'lowpass';
     filter.frequency.value = 110;
-
     gain.gain.value = 0.08;
 
     osc1.connect(filter);
     osc2.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain);
 
     osc1.start();
     osc2.start();
@@ -42,7 +54,7 @@ class SoundEngine {
 
   playGunshot() {
     this.init();
-    if (!this.ctx) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
     const bufferSize = this.ctx.sampleRate * 0.25;
@@ -66,16 +78,16 @@ class SoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain);
     noise.start(now);
   }
 
   playReload() {
     this.init();
-    if (!this.ctx) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     [320, 580].forEach((freq, idx) => {
-      if (!this.ctx) return;
+      if (!this.ctx || !this.masterGain) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'square';
@@ -83,7 +95,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.12, now + idx * 0.18);
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.18 + 0.12);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain);
       osc.start(now + idx * 0.18);
       osc.stop(now + idx * 0.18 + 0.12);
     });
@@ -91,7 +103,7 @@ class SoundEngine {
 
   playZombieHit() {
     this.init();
-    if (!this.ctx) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -101,17 +113,17 @@ class SoundEngine {
     gain.gain.setValueAtTime(0.3, now);
     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.3);
   }
 
   playLevelUp() {
     this.init();
-    if (!this.ctx) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     [330, 440, 554, 659].forEach((freq, idx) => {
-      if (!this.ctx) return;
+      if (!this.ctx || !this.masterGain) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
@@ -119,7 +131,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.18, now + idx * 0.09);
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.35);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain);
       osc.start(now + idx * 0.09);
       osc.stop(now + idx * 0.09 + 0.35);
     });
